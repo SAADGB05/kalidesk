@@ -3,18 +3,29 @@
 //! Each session owns a pty master fd and the pid of the proot process that was
 //! spawned on the pty slave. The child is a session leader, so `kill(-pid)`
 //! takes down the whole proot process tree.
+//!
+//! Everything that happens here (command line, first output bytes, EOF, exit
+//! status) is written to the diagnostic log (`diag`) so the app can show it.
 
 use std::collections::HashMap;
 use std::ffi::CString;
 use std::fs;
 use std::os::raw::{c_char, c_int, c_void};
 use std::path::Path;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+
+use crate::diag;
 
 struct Session {
     master: c_int,
     pid: libc::pid_t,
+    out_bytes: AtomicUsize,
+    logged_bytes: AtomicUsize,
+    eof: AtomicBool,
+    reaped: AtomicBool,
+    exit_code: AtomicI32,
+    reap_lock: Mutex<()>,
 }
 
 unsafe impl Send for Session {}
@@ -47,6 +58,76 @@ extern "C" {
     ) -> c_int;
 }
 
+fn describe_exit(code: i32) -> String {
+    if code >= 128 {
+        format!("killed by signal {}", code - 128)
+    } else {
+        format!("exited normally with code {code}")
+    }
+}
+
+fn decode_status(status: c_int) -> i32 {
+    if libc::WIFEXITED(status) {
+        libc::WEXITSTATUS(status)
+    } else if libc::WIFSIGNALED(status) {
+        128 + libc::WTERMSIG(status)
+    } else {
+        -2
+    }
+}
+
+/// Reaps the proot process exactly once. With `block == false` returns `None`
+/// if it is still running.
+fn reap(s: &Session, block: bool) -> Option<i32> {
+    let _g = match s.reap_lock.lock() {
+        Ok(g) => g,
+        Err(p) => p.into_inner(),
+    };
+    if s.reaped.load(Ordering::SeqCst) {
+        return Some(s.exit_code.load(Ordering::SeqCst));
+    }
+    let flags = if block { 0 } else { libc::WNOHANG };
+    let mut status: c_int = 0;
+    loop {
+        let r = unsafe { libc::waitpid(s.pid, &mut status, flags) };
+        if r < 0 {
+            let e = std::io::Error::last_os_error();
+            if e.kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            diag::log(format!("waitpid(pid={}) failed: {e}", s.pid));
+            return None;
+        }
+        if r == 0 {
+            diag::log(format!("proot pid={} is still running after pty EOF", s.pid));
+            return None;
+        }
+        let code = decode_status(status);
+        s.exit_code.store(code, Ordering::SeqCst);
+        s.reaped.store(true, Ordering::SeqCst);
+        diag::log(format!(
+            "proot pid={} ended: raw_status=0x{:x} code={} ({})",
+            s.pid,
+            status,
+            code,
+            describe_exit(code)
+        ));
+        return Some(code);
+    }
+}
+
+fn on_eof(s: &Session, why: &str) {
+    if s.eof.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    diag::log(format!(
+        "pty EOF ({why}): total_out={} bytes, waiting for proot pid={}",
+        s.out_bytes.load(Ordering::Relaxed),
+        s.pid
+    ));
+    let _ = reap(s, true);
+}
+
 pub fn start(rootfs: &str, files_dir: &str, cols: c_int, rows: c_int) -> Result<i64, String> {
     let files = Path::new(files_dir);
     let usr = files.join("usr");
@@ -55,19 +136,29 @@ pub fn start(rootfs: &str, files_dir: &str, cols: c_int, rows: c_int) -> Result<
     let tmp_dir = usr.join("tmp");
     let resolv = files.join("resolv.conf");
 
+    diag::log(format!(
+        "session.start: rootfs={rootfs} files={files_dir} size={cols}x{rows}"
+    ));
+
     if !proot_bin.exists() {
-        return Err(format!(
+        let e = format!(
             "proot is not installed at {} (run install first)",
             proot_bin.display()
-        ));
+        );
+        diag::log(format!("session.start FAILED: {e}"));
+        return Err(e);
     }
     if !loader.exists() {
-        return Err(format!("proot loader missing at {}", loader.display()));
+        let e = format!("proot loader missing at {}", loader.display());
+        diag::log(format!("session.start FAILED: {e}"));
+        return Err(e);
     }
     if !Path::new(rootfs).join("bin/bash").exists()
         && !Path::new(rootfs).join("usr/bin/bash").exists()
     {
-        return Err(format!("rootfs at {rootfs} has no bash"));
+        let e = format!("rootfs at {rootfs} has no bash");
+        diag::log(format!("session.start FAILED: {e}"));
+        return Err(e);
     }
     fs::create_dir_all(&tmp_dir).map_err(|e| format!("mkdir tmp: {e}"))?;
     if !resolv.exists() {
@@ -109,6 +200,9 @@ pub fn start(rootfs: &str, files_dir: &str, cols: c_int, rows: c_int) -> Result<
         format!("PROOT_LOADER={}", loader.display()),
     ];
 
+    diag::log(format!("proot argv: {}", args.join(" ")));
+    diag::log(format!("proot env: {}", envs.join(" ")));
+
     let c_args: Vec<CString> = args
         .iter()
         .map(|s| CString::new(s.as_str()).map_err(|_| format!("bad argument: {s}")))
@@ -134,11 +228,11 @@ pub fn start(rootfs: &str, files_dir: &str, cols: c_int, rows: c_int) -> Result<
             std::ptr::null(),
         ) != 0
         {
-            return Err(format!(
-                "openpty failed: {}",
-                std::io::Error::last_os_error()
-            ));
+            let e = format!("openpty failed: {}", std::io::Error::last_os_error());
+            diag::log(format!("session.start FAILED: {e}"));
+            return Err(e);
         }
+        diag::log(format!("openpty ok: master={master} slave={slave}"));
         let ws = libc::winsize {
             ws_row: rows.max(1).min(u16::MAX as c_int) as u16,
             ws_col: cols.max(1).min(u16::MAX as c_int) as u16,
@@ -156,7 +250,9 @@ pub fn start(rootfs: &str, files_dir: &str, cols: c_int, rows: c_int) -> Result<
             libc::close(master);
             libc::close(slave);
         }
-        return Err(format!("fork failed: {err}"));
+        let e = format!("fork failed: {err}");
+        diag::log(format!("session.start FAILED: {e}"));
+        return Err(e);
     }
 
     if pid == 0 {
@@ -180,11 +276,26 @@ pub fn start(rootfs: &str, files_dir: &str, cols: c_int, rows: c_int) -> Result<
         libc::close(slave);
     }
 
+    diag::log(format!("fork ok: proot pid={pid}"));
+
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     sessions()
         .lock()
         .map_err(|_| "session table poisoned".to_string())?
-        .insert(id, Arc::new(Session { master, pid }));
+        .insert(
+            id,
+            Arc::new(Session {
+                master,
+                pid,
+                out_bytes: AtomicUsize::new(0),
+                logged_bytes: AtomicUsize::new(0),
+                eof: AtomicBool::new(false),
+                reaped: AtomicBool::new(false),
+                exit_code: AtomicI32::new(-1),
+                reap_lock: Mutex::new(()),
+            }),
+        );
+    diag::log(format!("session handle={id} created"));
     Ok(id)
 }
 
@@ -199,11 +310,31 @@ pub fn read(handle: i64, buf: &mut [i8]) -> Result<usize, String> {
             }
             // EIO means the slave side was closed: treat as EOF.
             if e.raw_os_error() == Some(libc::EIO) {
+                on_eof(&s, "EIO");
                 return Ok(0);
             }
+            diag::log(format!("pty read error: {e}"));
             return Err(format!("pty read: {e}"));
         }
-        return Ok(n as usize);
+        if n == 0 {
+            on_eof(&s, "read=0");
+            return Ok(0);
+        }
+        let n = n as usize;
+        let prev = s.out_bytes.fetch_add(n, Ordering::Relaxed);
+        if prev == 0 {
+            diag::log(format!("pty first output: {n} bytes"));
+        }
+        let logged = s.logged_bytes.fetch_add(n, Ordering::Relaxed);
+        if logged < 2048 {
+            let take = n.min(2048 - logged);
+            let bytes = unsafe { std::slice::from_raw_parts(buf.as_ptr() as *const u8, take) };
+            diag::log(format!(
+                "pty out[+{logged}]: {}",
+                diag::escape_bytes(bytes)
+            ));
+        }
+        return Ok(n);
     }
 }
 
@@ -224,8 +355,10 @@ pub fn write(handle: i64, data: &[u8]) -> Result<usize, String> {
                 continue;
             }
             if e.raw_os_error() == Some(libc::EIO) || e.raw_os_error() == Some(libc::EPIPE) {
+                diag::log(format!("pty write: slave closed ({e})"));
                 return Ok(off);
             }
+            diag::log(format!("pty write error: {e}"));
             return Err(format!("pty write: {e}"));
         }
         off += n as usize;
@@ -243,12 +376,19 @@ pub fn resize(handle: i64, cols: c_int, rows: c_int) -> Result<(), String> {
     };
     let r = unsafe { libc::ioctl(s.master, libc::TIOCSWINSZ as _, &ws) };
     if r != 0 {
-        return Err(format!(
-            "TIOCSWINSZ failed: {}",
-            std::io::Error::last_os_error()
-        ));
+        let e = format!("TIOCSWINSZ failed: {}", std::io::Error::last_os_error());
+        diag::log(format!("resize: {e}"));
+        return Err(e);
     }
+    diag::log(format!("resize {cols}x{rows}"));
     Ok(())
+}
+
+/// Exit status of the proot process: 0..255 for a normal exit, 128+signal when
+/// killed by a signal, -1 while still running, -2 unknown.
+pub fn exit_info(handle: i64) -> Result<i32, String> {
+    let s = get_session(handle)?;
+    Ok(s.exit_code.load(Ordering::SeqCst))
 }
 
 pub fn stop(handle: i64) -> Result<(), String> {
@@ -261,15 +401,17 @@ pub fn stop(handle: i64) -> Result<(), String> {
         // The child is a session leader; negative pid targets its process group.
         libc::kill(-s.pid, libc::SIGKILL);
         libc::kill(s.pid, libc::SIGKILL);
-        let mut status: c_int = 0;
-        loop {
-            let r = libc::waitpid(s.pid, &mut status, 0);
-            if r < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
-                continue;
-            }
-            break;
-        }
+    }
+    if !s.reaped.load(Ordering::SeqCst) {
+        let _ = reap(&s, true);
+    }
+    let code = s.exit_code.load(Ordering::SeqCst);
+    unsafe {
         libc::close(s.master);
     }
+    diag::log(format!(
+        "session.stop: handle={handle} pid={} exit={code}",
+        s.pid
+    ));
     Ok(())
 }

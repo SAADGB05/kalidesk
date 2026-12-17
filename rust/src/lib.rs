@@ -11,6 +11,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::sync::Mutex;
 
+mod diag;
 mod extract;
 mod proot;
 mod session;
@@ -44,6 +45,7 @@ fn finish(res: Result<(), String>) -> jint {
             0
         }
         Err(e) => {
+            diag::log(format!("native error: {e}"));
             set_error(e);
             -1
         }
@@ -61,6 +63,7 @@ pub extern "system" fn Java_com_kalidesk_app_core_NativeCore_nativeExtract<'loca
     let out = catch_unwind(AssertUnwindSafe(|| -> Result<(), String> {
         let archive = jstring_to_rust(&mut env, &archive)?;
         let dest = jstring_to_rust(&mut env, &dest)?;
+        diag::log(format!("extract: {archive} -> {dest}"));
 
         // The callback is only ever invoked synchronously on this thread, which
         // owns `env` for the whole call, so sharing the pointer into the closure
@@ -98,7 +101,14 @@ pub extern "system" fn Java_com_kalidesk_app_core_NativeCore_nativeInstallProot<
     let out = catch_unwind(AssertUnwindSafe(|| -> Result<(), String> {
         let native_lib_dir = jstring_to_rust(&mut env, &native_lib_dir)?;
         let files_dir = jstring_to_rust(&mut env, &files_dir)?;
-        proot::install(Path::new(&native_lib_dir), Path::new(&files_dir))
+        diag::log(format!(
+            "installProot: nativeLibDir={native_lib_dir} filesDir={files_dir}"
+        ));
+        let r = proot::install(Path::new(&native_lib_dir), Path::new(&files_dir));
+        if r.is_ok() {
+            diag::log("installProot: ok");
+        }
+        r
     }));
     match out {
         Ok(r) => finish(r),
@@ -243,6 +253,33 @@ pub extern "system" fn Java_com_kalidesk_app_core_NativeCore_nativeStop<'local>(
             set_error(e);
             -1
         }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_kalidesk_app_core_NativeCore_nativeSessionExit<'local>(
+    _env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+) -> jint {
+    match session::exit_info(handle) {
+        Ok(code) => code,
+        Err(e) => {
+            set_error(e);
+            -3
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_kalidesk_app_core_NativeCore_nativeDrainLog<'local>(
+    env: JNIEnv<'local>,
+    _class: JClass<'local>,
+) -> jni::sys::jstring {
+    let text = diag::drain();
+    match env.new_string(text) {
+        Ok(s) => s.into_raw(),
+        Err(_) => std::ptr::null_mut(),
     }
 }
 

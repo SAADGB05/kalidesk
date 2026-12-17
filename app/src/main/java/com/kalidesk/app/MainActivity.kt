@@ -17,6 +17,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kalidesk.app.ui.HomeScreen
 import com.kalidesk.app.ui.KaliTheme
 import com.kalidesk.app.ui.Lang
+import com.kalidesk.app.ui.LogOverlay
 import com.kalidesk.app.ui.TerminalScreen
 import com.kalidesk.app.ui.strings
 import java.util.Locale
@@ -30,6 +31,7 @@ class MainActivity : ComponentActivity() {
             val installed by vm.installed.collectAsStateWithLifecycle()
             val installState by vm.installState.collectAsStateWithLifecycle()
             var showTerminal by rememberSaveable { mutableStateOf(false) }
+            var showLog by rememberSaveable { mutableStateOf(false) }
             var lang by rememberSaveable {
                 mutableStateOf(if (Locale.getDefault().language == "ar") Lang.AR else Lang.EN)
             }
@@ -51,9 +53,13 @@ class MainActivity : ComponentActivity() {
                             onToggleLang = {
                                 lang = if (lang == Lang.AR) Lang.EN else Lang.AR
                             },
-                            onEnter = { showTerminal = true }
+                            onEnter = { showTerminal = true },
+                            onShowLog = { showLog = true }
                         )
                     }
+                }
+                if (showLog) {
+                    LogOverlay(s = s, onClose = { showLog = false })
                 }
             }
         }

@@ -22,4 +22,6 @@ object NativeCore {
     external fun nativeResize(handle: Long, cols: Int, rows: Int): Int
     external fun nativeStop(handle: Long): Int
     external fun nativeLastError(): String
+    external fun nativeSessionExit(handle: Long): Int
+    external fun nativeDrainLog(): String
 }

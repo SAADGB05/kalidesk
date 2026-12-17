@@ -19,14 +19,19 @@ class TerminalSession(
         return handle >= 0
     }
 
-    fun resize(cols: Int, rows: Int) {
+    /** Returns 0 on success, negative on error (see [NativeCore.nativeLastError]). */
+    fun resize(cols: Int, rows: Int): Int {
         val h = handle
-        if (h >= 0) NativeCore.nativeResize(h, cols, rows)
+        if (h < 0) return -1
+        return NativeCore.nativeResize(h, cols, rows)
     }
 
-    fun write(bytes: ByteArray) {
+    /** Returns 0/positive on success, negative on error. */
+    fun write(bytes: ByteArray): Int {
         val h = handle
-        if (h >= 0 && bytes.isNotEmpty()) NativeCore.nativeWrite(h, bytes)
+        if (h < 0) return -1
+        if (bytes.isEmpty()) return 0
+        return NativeCore.nativeWrite(h, bytes)
     }
 
     /** Blocking read. Returns >0 bytes, 0 on EOF/closed, <0 on error. */
@@ -36,11 +41,21 @@ class TerminalSession(
         return NativeCore.nativeRead(h, buf)
     }
 
+    /** Exit code of proot: 0..255, 128+signal, -1 while running, -2/-3 unknown. */
+    fun exitInfo(): Int {
+        val h = handle
+        if (h < 0) return -3
+        return NativeCore.nativeSessionExit(h)
+    }
+
     fun close() {
         if (closed.compareAndSet(false, true)) {
             val h = handle
             handle = -1
-            if (h >= 0) NativeCore.nativeStop(h)
+            if (h >= 0) {
+                val r = NativeCore.nativeStop(h)
+                if (r != 0) Diag.log("ERR", "nativeStop failed: ${NativeCore.nativeLastError()}")
+            }
         }
     }
 

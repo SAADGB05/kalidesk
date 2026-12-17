@@ -6,14 +6,40 @@
 <link rel="stylesheet" href="vendor/xterm.css">
 <style>
   html, body { margin: 0; padding: 0; height: 100%; background: #0b0f14; overflow: hidden; }
+  body { position: relative; }
   #t { width: 100%; height: 100%; }
   #t .xterm { height: 100%; padding: 6px 4px 0 6px; box-sizing: border-box; }
+  #boot { position: absolute; left: 0; right: 0; top: 40%; text-align: center; color: #9aa7b4; font: 13px monospace; pointer-events: none; }
+  #fatal { display: none; position: absolute; left: 8px; right: 8px; top: 8px; z-index: 10; color: #ff6b6b; font: 12px monospace; background: #131a22; border: 1px solid #ff6b6b; border-radius: 6px; padding: 10px; white-space: pre-wrap; word-break: break-word; }
 </style>
+<script>
+  (function () {
+    window.__kaliLog = function (level, msg) {
+      try { if (window.kali && window.kali.log) window.kali.log(String(level), String(msg)); } catch (e) {}
+    };
+    window.__kaliFail = function (msg) {
+      try { if (window.kali && window.kali.fatal) window.kali.fatal(String(msg)); } catch (e) {}
+      window.__kaliLog('E', 'FATAL ' + msg);
+      var f = document.getElementById('fatal');
+      if (f) { f.style.display = 'block'; f.textContent = 'KaliDesk terminal error\n' + msg; }
+    };
+    window.onerror = function (msg, src, line, col, err) {
+      window.__kaliLog('E', 'onerror: ' + msg + ' @ ' + src + ':' + line + ':' + col + (err && err.stack ? ' | ' + err.stack : ''));
+    };
+    window.addEventListener('unhandledrejection', function (e) {
+      var r = e && e.reason;
+      window.__kaliLog('E', 'unhandledrejection: ' + (r && (r.stack || r.message) ? (r.stack || r.message) : r));
+    });
+    window.__kaliLog('I', 'head ok: kali=' + (typeof window.kali) + ' dpr=' + window.devicePixelRatio);
+  })();
+</script>
 </head>
 <body>
 <div id="t"></div>
-<script src="vendor/xterm.js"></script>
-<script src="vendor/addon-fit.js"></script>
-<script src="term.js"></script>
+<div id="boot">Loading Kali terminal…</div>
+<div id="fatal"></div>
+<script src="vendor/xterm.js" onerror="window.__kaliFail('asset load failed: vendor/xterm.js')"></script>
+<script src="vendor/addon-fit.js" onerror="window.__kaliFail('asset load failed: vendor/addon-fit.js')"></script>
+<script src="term.js" onerror="window.__kaliFail('asset load failed: term.js')"></script>
 </body>
 </html>

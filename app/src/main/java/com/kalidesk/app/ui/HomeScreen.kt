@@ -38,6 +38,7 @@ fun HomeScreen(
     s: S,
     onToggleLang: () -> Unit,
     onEnter: () -> Unit,
+    onShowLog: () -> Unit,
 ) {
     val picker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -146,6 +147,13 @@ fun HomeScreen(
                     }
                 }
             }
+        }
+
+        TextButton(
+            onClick = onShowLog,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(s.logTitle, color = TextDim, fontSize = 13.sp)
         }
     }
 }
