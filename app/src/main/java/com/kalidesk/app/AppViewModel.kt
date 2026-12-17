@@ -232,8 +232,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun leaveDesktop() {
         wantDesktop = false
         when (desk.value) {
-            is DeskState.Starting, is DeskState.Running -> stopDesktop()
-            else -> {}
+            is DeskState.Installing, is DeskState.Idle -> {}
+            else -> stopDesktop()
         }
     }
 
@@ -250,6 +250,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         Diag.log("APP", "stopDesktop: hadSession=${s != null}")
         s?.close()
+        // Even if the proot session already died (SIGKILL), its Xvnc/xfce
+        // children can survive; kill them and their stale files.
+        killRootfsProcesses()
+        cleanDesktopFiles()
         desk.value = DeskState.Idle
         synchronized(deskLock) { deskTail.clear() }
     }
@@ -418,6 +422,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun startDesktop() {
         if (desk.value is DeskState.Running) return
+        // Never let a leftover Xvnc/vncserver from an earlier (killed) session
+        // block display :1 with "A VNC server is already running".
+        killRootfsProcesses()
+        cleanDesktopFiles()
         val rootfs = installer.rootfsDir
         val password = prefs.getString("vnc_pw", null)
             ?: randomPassword().also { prefs.edit().putString("vnc_pw", it).apply() }
@@ -478,13 +486,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             appendLine("  rm -f /root/.config/tigervnc/vncpass")
             appendLine("fi")
             appendLine("chmod 600 /root/.config/tigervnc/passwd")
-            appendLine("rm -f /tmp/.X1-lock /tmp/.X11-unix/X1")
+            appendLine("rm -f /tmp/.X1-lock /tmp/.X11-unix/X1 /root/.config/tigervnc/*.pid")
             appendLine("echo '== KaliDesk: starting Xvnc on 127.0.0.1:5901 =='")
             appendLine(
-                "vncserver :1 -localhost yes -geometry 1024x768 -depth 24 " +
-                    "-SecurityTypes VncAuth -rfbauth /root/.config/tigervnc/passwd " +
-                    "-xstartup /root/.config/tigervnc/xstartup || { echo 'KaliDesk: vncserver failed'; exit 3; }"
+                "Xvnc :1 -geometry 1024x768 -depth 24 -SecurityTypes VncAuth " +
+                    "-PasswordFile /root/.config/tigervnc/passwd -localhost -ac " +
+                    "-nolisten tcp -rfbport 5901 &"
             )
+            appendLine("XVNC_PID=\$!")
+            appendLine("i=0")
+            appendLine("until xdpyinfo -display :1 >/dev/null 2>&1; do")
+            appendLine("  i=\$((i+1))")
+            appendLine("  if [ \$i -gt 100 ]; then echo 'KaliDesk: Xvnc did not start'; kill -9 \$XVNC_PID 2>/dev/null; exit 5; fi")
+            appendLine("  sleep 0.2")
+            appendLine("done")
+            appendLine("echo \"== KaliDesk: Xvnc ready (pid \$XVNC_PID), starting XFCE ==\"")
+            appendLine("/root/.config/tigervnc/xstartup &")
             appendLine("echo '== KaliDesk: starting websockify on 127.0.0.1:6080 =='")
             appendLine("if command -v websockify >/dev/null 2>&1; then")
             appendLine("  exec websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901")
@@ -612,5 +629,70 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     companion object {
         /** XFCE + TigerVNC + noVNC need roughly 1.5 GB installed. */
         const val MIN_DESKTOP_FREE = 2_500_000_000L
+
+        /** Processes that belong to the desktop stack, never to a shell session. */
+        private val DESKTOP_EXES = setOf(
+            "Xvnc", "Xtigervnc", "vncserver",
+            "xfce4-session", "xfwm4", "xfdesktop", "xfce4-panel",
+            "xfsettingsd", "xfce4-notifyd",
+        )
+    }
+
+    /**
+     * Kills leftover desktop processes (Xvnc, vncserver, websockify, XFCE) that
+     * survived a previous proot session. Matching is done from the app process
+     * (real pids, no proot pid translation) and only on executables that live
+     * inside our rootfs, so the proot terminal session is never touched.
+     */
+    private fun killRootfsProcesses() {
+        val rootfs = installer.rootfsDir.absolutePath + "/"
+        var killed = 0
+        var scanned = 0
+        File("/proc").list()?.forEach { name ->
+            val pid = name.toIntOrNull() ?: return@forEach
+            if (pid <= 1 || pid == android.os.Process.myPid()) return@forEach
+            scanned++
+            val exe = try {
+                android.system.Os.readlink("/proc/$pid/exe")
+            } catch (_: Throwable) {
+                null
+            } ?: return@forEach
+            if (!exe.startsWith(rootfs) && !exe.contains("/rootfs/")) return@forEach
+            val base = exe.substringAfterLast('/')
+            val cmd = try {
+                File("/proc/$pid/cmdline").readBytes()
+                    .toString(Charsets.UTF_8)
+                    .replace('\u0000', ' ')
+            } catch (_: Throwable) {
+                ""
+            }
+            val match = base in DESKTOP_EXES ||
+                (base.startsWith("python") && cmd.contains("websockify"))
+            if (!match) return@forEach
+            Diag.log("APP", "killing leftover $base pid=$pid (${exe.substringAfter("rootfs")})")
+            try {
+                android.system.Os.kill(pid, android.system.OsConstants.SIGKILL)
+                killed++
+            } catch (_: Throwable) {
+            }
+        }
+        Diag.log("APP", "killRootfsProcesses: scanned=$scanned killed=$killed")
+    }
+
+    /** Removes stale X lock/socket and TigerVNC pid files. */
+    private fun cleanDesktopFiles() {
+        val tmp = File(ctx.filesDir, "usr/tmp")
+        val files = listOf(
+            File(tmp, ".X1-lock"),
+            File(tmp, ".X11-unix/X1"),
+        )
+        for (f in files) {
+            if (f.exists() && f.delete()) Diag.log("APP", "removed stale ${f.absolutePath}")
+        }
+        File(installer.rootfsDir, "root/.config/tigervnc").listFiles()
+            ?.filter { it.name.endsWith(".pid") }
+            ?.forEach {
+                if (it.delete()) Diag.log("APP", "removed stale ${it.name}")
+            }
     }
 }

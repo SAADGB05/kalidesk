@@ -55,7 +55,8 @@
      ويُولَّد `/root/.config/tigervnc/passwd` عبر `vncpasswd -f` ثم يُحذف الملف المؤقت.
    (وضع TigerVNC الجديد `~/.config/tigervnc` — مجلد `~/.vnc` القديم يسبب فشل الهجرة.)
    - `/root/.config/tigervnc/xstartup` يشغّل `dbus-launch --exit-with-session startxfce4` (أو `startxfce4`) مع `GLYCIN_DISABLE_SANDBOX=i-know-the-risks` (bwrap لا يعمل داخل proot).
-   - `vncserver :1 -localhost yes -geometry 1024x768 -depth 24 -SecurityTypes VncAuth -rfbauth /root/.config/tigervnc/passwd -xstartup /root/.config/tigervnc/xstartup`
+   - `Xvnc :1 -geometry 1024x768 -depth 24 -SecurityTypes VncAuth -PasswordFile /root/.config/tigervnc/passwd -localhost -ac -nolisten tcp -rfbport 5901` ثم تشغيل `xstartup` يدوياً
+   (تجنّباً لسكربت `vncserver` الذي يرفض العرض :1 بسبب عمليات Xvnc يتيمة)
      (X TigerVNC على 127.0.0.1:5901 فقط، VncAuth بكلمة مرور).
    - `websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901`
      (بديل: `/usr/share/novnc/utils/novnc_proxy`).
@@ -65,7 +66,7 @@
    - `resize=remote` يجعل دقة سطح المكتب بحجم WebView (خفيفة على Galaxy A03s).
    - زر **⌨** في الشريط العلوي يفتح لوحة مفاتيح أندرويد (`UI.rfb.focus()` + `showSoftInput`).
    - زر **"الطرفية"** يفتح طرفية proot كزر جانبي دون إيقاف سطح المكتب، و**"تحديث"** يعيد تحميل noVNC.
-   - الرجوع من شاشة سطح المكتب يوقف Xvnc وwebsockify (قتل مجموعة عمليات proot).
+   - الرجوع أو إعادة المحاولة يوقف Xvnc وwebsockify ويقتل أي عملية متبقية (فحص `/proc/*/exe` داخل rootfs) ويمسح قفل `/tmp/.X1-lock` وملفات pid.
 4. حالات الفشل تظهر كرسالة + زر إعادة المحاولة + عرض السجل (لا شاشة سوداء صامتة).
 
 ## الاختبار
