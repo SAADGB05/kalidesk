@@ -150,6 +150,36 @@ pub extern "system" fn Java_com_kalidesk_app_core_NativeCore_nativeStartSession<
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_kalidesk_app_core_NativeCore_nativeStartCommand<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    rootfs: JString<'local>,
+    files_dir: JString<'local>,
+    script: JString<'local>,
+) -> jlong {
+    let out = catch_unwind(AssertUnwindSafe(|| -> Result<i64, String> {
+        let rootfs = jstring_to_rust(&mut env, &rootfs)?;
+        let files_dir = jstring_to_rust(&mut env, &files_dir)?;
+        let script = jstring_to_rust(&mut env, &script)?;
+        session::start_command(&rootfs, &files_dir, 120, 40, &script)
+    }));
+    match out {
+        Ok(Ok(handle)) => {
+            clear_error();
+            handle as jlong
+        }
+        Ok(Err(e)) => {
+            set_error(e);
+            -1
+        }
+        Err(_) => {
+            set_error("panic in nativeStartCommand");
+            -2
+        }
+    }
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_kalidesk_app_core_NativeCore_nativeRead<'local>(
     env: JNIEnv<'local>,
     _class: JClass<'local>,

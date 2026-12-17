@@ -129,6 +129,28 @@ fn on_eof(s: &Session, why: &str) {
 }
 
 pub fn start(rootfs: &str, files_dir: &str, cols: c_int, rows: c_int) -> Result<i64, String> {
+    start_impl(rootfs, files_dir, cols, rows, None)
+}
+
+/// Starts a non-interactive proot session that runs `script` with `bash -lc`.
+/// Used for package installation and for the XFCE/noVNC desktop stack.
+pub fn start_command(
+    rootfs: &str,
+    files_dir: &str,
+    cols: c_int,
+    rows: c_int,
+    script: &str,
+) -> Result<i64, String> {
+    start_impl(rootfs, files_dir, cols, rows, Some(script))
+}
+
+fn start_impl(
+    rootfs: &str,
+    files_dir: &str,
+    cols: c_int,
+    rows: c_int,
+    script: Option<&str>,
+) -> Result<i64, String> {
     let files = Path::new(files_dir);
     let usr = files.join("usr");
     let proot_bin = usr.join("bin/proot");
@@ -166,23 +188,31 @@ pub fn start(rootfs: &str, files_dir: &str, cols: c_int, rows: c_int) -> Result<
             .map_err(|e| format!("write resolv.conf: {e}"))?;
     }
 
-    let args: Vec<String> = vec![
+    let mut binds: Vec<String> = vec![
+        "/dev".into(),
+        "/proc".into(),
+        "/sys".into(),
+        format!("{}:/tmp", tmp_dir.display()),
+        format!("{}:/etc/resolv.conf", resolv.display()),
+    ];
+    // Xvnc/XFCE may want shared memory; bind it only when the host has it.
+    if Path::new("/dev/shm").exists() {
+        binds.push("/dev/shm".into());
+    }
+
+    let mut args: Vec<String> = vec![
         proot_bin.to_string_lossy().into_owned(),
         "--link2symlink".into(),
         "-0".into(),
         "--kill-on-exit".into(),
         "-r".into(),
         rootfs.to_string(),
-        "-b".into(),
-        "/dev".into(),
-        "-b".into(),
-        "/proc".into(),
-        "-b".into(),
-        "/sys".into(),
-        "-b".into(),
-        format!("{}:/tmp", tmp_dir.display()),
-        "-b".into(),
-        format!("{}:/etc/resolv.conf", resolv.display()),
+    ];
+    for b in &binds {
+        args.push("-b".into());
+        args.push(b.clone());
+    }
+    args.extend([
         "-w".into(),
         "/root".into(),
         "/usr/bin/env".into(),
@@ -192,8 +222,14 @@ pub fn start(rootfs: &str, files_dir: &str, cols: c_int, rows: c_int) -> Result<
         "LANG=C.UTF-8".into(),
         "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin".into(),
         "/bin/bash".into(),
-        "-l".into(),
-    ];
+    ]);
+    match script {
+        Some(s) => {
+            args.push("-lc".into());
+            args.push(s.to_string());
+        }
+        None => args.push("-l".into()),
+    }
 
     let envs: Vec<String> = vec![
         format!("PROOT_TMP_DIR={}", tmp_dir.display()),
@@ -201,6 +237,9 @@ pub fn start(rootfs: &str, files_dir: &str, cols: c_int, rows: c_int) -> Result<
     ];
 
     diag::log(format!("proot argv: {}", args.join(" ")));
+    if let Some(s) = script {
+        diag::log(format!("command script:\n{s}"));
+    }
     diag::log(format!("proot env: {}", envs.join(" ")));
 
     let c_args: Vec<CString> = args

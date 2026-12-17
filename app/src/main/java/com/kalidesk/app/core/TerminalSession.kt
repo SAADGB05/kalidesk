@@ -8,6 +8,7 @@ class TerminalSession(
     private val filesDir: String,
     private val cols: Int,
     private val rows: Int,
+    private val script: String? = null,
 ) {
     @Volatile
     private var handle: Long = -1
@@ -15,7 +16,11 @@ class TerminalSession(
     private val closed = AtomicBoolean(false)
 
     fun start(): Boolean {
-        handle = NativeCore.nativeStartSession(rootfs, filesDir, cols, rows)
+        handle = if (script == null) {
+            NativeCore.nativeStartSession(rootfs, filesDir, cols, rows)
+        } else {
+            NativeCore.nativeStartCommand(rootfs, filesDir, script)
+        }
         return handle >= 0
     }
 

@@ -14,6 +14,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kalidesk.app.ui.DesktopScreen
 import com.kalidesk.app.ui.HomeScreen
 import com.kalidesk.app.ui.KaliTheme
 import com.kalidesk.app.ui.Lang
@@ -30,7 +31,9 @@ class MainActivity : ComponentActivity() {
         setContent {
             val installed by vm.installed.collectAsStateWithLifecycle()
             val installState by vm.installState.collectAsStateWithLifecycle()
-            var showTerminal by rememberSaveable { mutableStateOf(false) }
+            val desk by vm.desk.collectAsStateWithLifecycle()
+            var screen by rememberSaveable { mutableStateOf("home") }
+            var terminalFrom by rememberSaveable { mutableStateOf("home") }
             var showLog by rememberSaveable { mutableStateOf(false) }
             var lang by rememberSaveable {
                 mutableStateOf(if (Locale.getDefault().language == "ar") Lang.AR else Lang.EN)
@@ -42,18 +45,41 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    if (showTerminal) {
-                        TerminalScreen(vm, s) { showTerminal = false }
-                    } else {
-                        HomeScreen(
+                    when (screen) {
+                        "terminal" -> TerminalScreen(vm, s) {
+                            screen = if (terminalFrom == "desktop") "desktop" else "home"
+                        }
+                        "desktop" -> DesktopScreen(
+                            vm = vm,
+                            s = s,
+                            onBack = {
+                                vm.leaveDesktop()
+                                screen = "home"
+                            },
+                            onTerminal = {
+                                terminalFrom = "desktop"
+                                screen = "terminal"
+                            },
+                            onShowLog = { showLog = true }
+                        )
+                        else -> HomeScreen(
                             vm = vm,
                             installed = installed,
                             state = installState,
+                            desk = desk,
                             s = s,
                             onToggleLang = {
                                 lang = if (lang == Lang.AR) Lang.EN else Lang.AR
                             },
-                            onEnter = { showTerminal = true },
+                            onEnter = {
+                                screen = "desktop"
+                                vm.openDesktop()
+                            },
+                            onTerminal = {
+                                terminalFrom = "home"
+                                screen = "terminal"
+                            },
+                            onShowDesktop = { screen = "desktop" },
                             onShowLog = { showLog = true }
                         )
                     }

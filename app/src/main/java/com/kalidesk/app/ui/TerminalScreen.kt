@@ -7,7 +7,7 @@ import android.graphics.Color as AndroidColor
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
-import android.view.MotionEvent
+import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.webkit.ConsoleMessage
 import android.webkit.JavascriptInterface
@@ -28,9 +28,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -47,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -143,6 +142,18 @@ private fun preview(text: String): String {
         if (ch.code < 32 || ch.code == 127) sb.append("\\x%02x".format(ch.code)) else sb.append(ch)
     }
     return sb.toString()
+}
+
+fun showTerminalKeyboard(wv: WebView, tag: String) {
+    wv.requestFocus()
+    wv.evaluateJavascript("window.kaliFocus ? window.kaliFocus() : 'no-focus-fn'") { r ->
+        Diag.log("IME", "$tag: js focus -> $r")
+    }
+    val imm = wv.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+    wv.postDelayed({
+        val ok = imm?.showSoftInput(wv, InputMethodManager.SHOW_IMPLICIT) ?: false
+        Diag.log("IME", "$tag: showSoftInput -> $ok")
+    }, 60)
 }
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -309,8 +320,7 @@ fun TerminalScreen(vm: AppViewModel, s: S, onExit: () -> Unit) {
         modifier = Modifier
             .fillMaxSize()
             .background(Bg)
-            .safeDrawingPadding()
-            .imePadding()
+            .onSizeChanged { Diag.log("LAYOUT", "terminal column ${it.width}x${it.height}") }
     ) {
         Row(
             modifier = Modifier
@@ -329,6 +339,9 @@ fun TerminalScreen(vm: AppViewModel, s: S, onExit: () -> Unit) {
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier.weight(1f)
             )
+            TextButton(onClick = { webHolder.webView?.let { showTerminalKeyboard(it, "terminal") } }) {
+                Text("⌨", color = TextMain, fontSize = 18.sp)
+            }
             TextButton(onClick = { logOpen = true }) {
                 Text(s.logBtn, color = KaliBlue)
             }
@@ -338,111 +351,101 @@ fun TerminalScreen(vm: AppViewModel, s: S, onExit: () -> Unit) {
         }
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            // The WebView is always composed so it is never recreated while a
+            // session is alive. Error panels are drawn on top instead.
+            AndroidView(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onSizeChanged { Diag.log("LAYOUT", "terminal webview ${it.width}x${it.height}") },
+                factory = { c ->
+                    Diag.log("WEBVIEW", "creating WebView")
+                    WebView.setWebContentsDebuggingEnabled(true)
+                    WebView(c).apply {
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.allowFileAccess = true
+                        settings.allowContentAccess = true
+                        settings.builtInZoomControls = false
+                        settings.displayZoomControls = false
+                        settings.textZoom = 100
+                        setBackgroundColor(AndroidColor.parseColor("#0B0F14"))
+                        isFocusable = true
+                        isFocusableInTouchMode = true
+                        overScrollMode = View.OVER_SCROLL_NEVER
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(
+                                view: WebView?,
+                                request: WebResourceRequest?
+                            ): Boolean = true
+
+                            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                Diag.log("WEBVIEW", "onPageStarted $url")
+                            }
+
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                Diag.log("WEBVIEW", "onPageFinished $url")
+                                view?.evaluateJavascript(
+                                    "(window.__kaliState ? window.__kaliState() : 'probe Terminal=' + typeof Terminal + ' FitAddon=' + typeof FitAddon + ' kaliWrite=' + typeof window.kaliWrite + ' kali=' + typeof window.kali)",
+                                    { r -> Diag.log("WEBVIEW", "onPageFinished probe: $r") }
+                                )
+                            }
+
+                            override fun onReceivedError(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                                error: WebResourceError?
+                            ) {
+                                Diag.log(
+                                    "ERR",
+                                    "WebView error ${request?.url}: ${error?.errorCode} ${error?.description}"
+                                )
+                            }
+
+                            override fun onRenderProcessGone(
+                                view: WebView?,
+                                detail: RenderProcessGoneDetail?
+                            ): Boolean {
+                                val crash = detail?.didCrash() ?: false
+                                Diag.log("ERR", "WebView render process gone (didCrash=$crash)")
+                                if (webHolder.webView === view) webHolder.webView = null
+                                fatalJs = "WebView renderer stopped (didCrash=$crash)"
+                                return true
+                            }
+                        }
+                        webChromeClient = object : WebChromeClient() {
+                            override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+                                if (consoleMessage != null) {
+                                    Diag.log(
+                                        "CONSOLE",
+                                        "${consoleMessage.messageLevel()} ${consoleMessage.message()} (${consoleMessage.sourceId()}:${consoleMessage.lineNumber()})"
+                                    )
+                                }
+                                return true
+                            }
+                        }
+                        addJavascriptInterface(bridge, "kali")
+                        webHolder.webView = this
+                        Diag.log("WEBVIEW", "loadUrl file:///android_asset/terminal/index.html")
+                        loadUrl("file:///android_asset/terminal/index.html")
+                    }
+                },
+                onRelease = { wv ->
+                    Diag.log("WEBVIEW", "releasing WebView")
+                    if (webHolder.webView === wv) {
+                        webHolder.webView = null
+                        vm.onOutput = null
+                    }
+                    wv.stopLoading()
+                    wv.destroy()
+                }
+            )
+
             if (overlayMsg != null) {
                 ErrorPanel(
                     msg = overlayMsg,
                     s = s,
                     onRetry = { retryPage() },
                     onLog = { logOpen = true }
-                )
-            } else {
-                AndroidView(
-                    modifier = Modifier.fillMaxSize(),
-                    factory = { c ->
-                        Diag.log("WEBVIEW", "creating WebView")
-                        WebView.setWebContentsDebuggingEnabled(true)
-                        WebView(c).apply {
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = true
-                            settings.allowFileAccess = true
-                            settings.allowContentAccess = true
-                            settings.builtInZoomControls = false
-                            settings.displayZoomControls = false
-                            settings.textZoom = 100
-                            setBackgroundColor(AndroidColor.parseColor("#0B0F14"))
-                            isFocusable = true
-                            isFocusableInTouchMode = true
-                            webViewClient = object : WebViewClient() {
-                                override fun shouldOverrideUrlLoading(
-                                    view: WebView?,
-                                    request: WebResourceRequest?
-                                ): Boolean = true
-
-                                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                                    Diag.log("WEBVIEW", "onPageStarted $url")
-                                }
-
-                                override fun onPageFinished(view: WebView?, url: String?) {
-                                    Diag.log("WEBVIEW", "onPageFinished $url")
-                                    view?.evaluateJavascript(
-                                        "(window.__kaliState ? window.__kaliState() : 'probe Terminal=' + typeof Terminal + ' FitAddon=' + typeof FitAddon + ' kaliWrite=' + typeof window.kaliWrite + ' kali=' + typeof window.kali)",
-                                        { r -> Diag.log("WEBVIEW", "onPageFinished probe: $r") }
-                                    )
-                                }
-
-                                override fun onReceivedError(
-                                    view: WebView?,
-                                    request: WebResourceRequest?,
-                                    error: WebResourceError?
-                                ) {
-                                    Diag.log(
-                                        "ERR",
-                                        "WebView error ${request?.url}: ${error?.errorCode} ${error?.description}"
-                                    )
-                                }
-
-                                override fun onRenderProcessGone(
-                                    view: WebView?,
-                                    detail: RenderProcessGoneDetail?
-                                ): Boolean {
-                                    val crash = detail?.didCrash() ?: false
-                                    Diag.log("ERR", "WebView render process gone (didCrash=$crash)")
-                                    if (webHolder.webView === view) webHolder.webView = null
-                                    fatalJs = "WebView renderer stopped (didCrash=$crash)"
-                                    return true
-                                }
-                            }
-                            webChromeClient = object : WebChromeClient() {
-                                override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
-                                    if (consoleMessage != null) {
-                                        Diag.log(
-                                            "CONSOLE",
-                                            "${consoleMessage.messageLevel()} ${consoleMessage.message()} (${consoleMessage.sourceId()}:${consoleMessage.lineNumber()})"
-                                        )
-                                    }
-                                    return true
-                                }
-                            }
-                            setOnTouchListener { v, ev ->
-                                val a = ev.actionMasked
-                                if (a == MotionEvent.ACTION_DOWN || a == MotionEvent.ACTION_UP) {
-                                    v.requestFocus()
-                                    val imm = v.context.getSystemService(Context.INPUT_METHOD_SERVICE)
-                                        as? InputMethodManager
-                                    imm?.showSoftInput(v, InputMethodManager.SHOW_IMPLICIT)
-                                    evaluateJavascript(
-                                        "window.kaliFocus ? window.kaliFocus() : 'no-focus-fn'"
-                                    ) { r ->
-                                        if (a == MotionEvent.ACTION_UP) Diag.log("TOUCH", "focus -> $r")
-                                    }
-                                }
-                                false
-                            }
-                            addJavascriptInterface(bridge, "kali")
-                            webHolder.webView = this
-                            Diag.log("WEBVIEW", "loadUrl file:///android_asset/terminal/index.html")
-                            loadUrl("file:///android_asset/terminal/index.html")
-                        }
-                    },
-                    onRelease = { wv ->
-                        Diag.log("WEBVIEW", "releasing WebView")
-                        if (webHolder.webView === wv) {
-                            webHolder.webView = null
-                            vm.onOutput = null
-                        }
-                        wv.stopLoading()
-                        wv.destroy()
-                    }
                 )
             }
         }

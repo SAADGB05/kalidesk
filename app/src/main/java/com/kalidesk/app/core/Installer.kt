@@ -26,6 +26,9 @@ class Installer(private val ctx: Context) {
             File(rootfsDir, "bin/bash").exists() &&
             File(filesDir, "usr/bin/proot").exists()
 
+    fun isDesktopInstalled(): Boolean =
+        isInstalled() && File(rootfsDir, "root/.kalidesk-desktop").exists()
+
     /** Copies the SAF-selected archive into app storage, extracts it, installs proot. */
     suspend fun installFromUri(uri: Uri, onState: (InstallState) -> Unit) = withContext(Dispatchers.IO) {
         try {

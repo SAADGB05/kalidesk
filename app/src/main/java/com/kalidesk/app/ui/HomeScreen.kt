@@ -2,6 +2,7 @@ package com.kalidesk.app.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,16 +18,19 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kalidesk.app.AppViewModel
+import com.kalidesk.app.DeskState
 import com.kalidesk.app.core.InstallState
 import java.util.Locale
 
@@ -35,9 +39,12 @@ fun HomeScreen(
     vm: AppViewModel,
     installed: Boolean,
     state: InstallState,
+    desk: DeskState,
     s: S,
     onToggleLang: () -> Unit,
     onEnter: () -> Unit,
+    onTerminal: () -> Unit,
+    onShowDesktop: () -> Unit,
     onShowLog: () -> Unit,
 ) {
     val picker = rememberLauncherForActivityResult(
@@ -99,6 +106,14 @@ fun HomeScreen(
                     ) {
                         Text(s.enter, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     }
+                    OutlinedButton(
+                        onClick = onTerminal,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                    ) {
+                        Text(s.terminalBtn, color = TextMain)
+                    }
                     TextButton(
                         onClick = { picker.launch(arrayOf("*/*")) },
                         modifier = Modifier.fillMaxWidth()
@@ -131,6 +146,80 @@ fun HomeScreen(
             }
         }
 
+        // Desktop setup / stack errors remain visible on Home if the user left
+        // the desktop screen while packages were installing in the background.
+        if (installed && !busy) {
+            when (desk) {
+                is DeskState.Installing -> Card(
+                    colors = CardDefaults.cardColors(containerColor = Surface1),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onShowDesktop() }
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(s.deskInstallTitle, color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        LinearProgressIndicator(
+                            progress = { desk.progress.coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth(),
+                            color = KaliBlue
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(desk.stage, color = TextDim, fontSize = 12.sp)
+                            Text("${(desk.progress * 100).toInt()}%", color = KaliBlue, fontSize = 12.sp)
+                        }
+                    }
+                }
+
+                is DeskState.Starting -> Card(
+                    colors = CardDefaults.cardColors(containerColor = Surface1),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onShowDesktop() }
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(s.deskTitle, color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = KaliBlue)
+                        Text(s.deskStarting, color = TextDim, fontSize = 12.sp)
+                    }
+                }
+
+                is DeskState.Failed -> Card(
+                    colors = CardDefaults.cardColors(containerColor = Surface1),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(s.deskFailedTitle, color = Color(0xFFFF6B6B), fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Text(desk.message, color = TextMain, fontSize = 12.sp)
+                        Row {
+                            TextButton(onClick = { vm.retryDesktop() }) {
+                                Text(s.retry, color = KaliBlue)
+                            }
+                            TextButton(onClick = { vm.dismissDesktopFailure() }) {
+                                Text(s.dismiss, color = TextDim)
+                            }
+                            TextButton(onClick = onShowLog) {
+                                Text(s.viewLog, color = TextDim)
+                            }
+                        }
+                    }
+                }
+
+                else -> {}
+            }
+        }
+
         if (state is InstallState.Failed) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = Surface1),
@@ -140,7 +229,7 @@ fun HomeScreen(
                     modifier = Modifier.padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(s.failedTitle, color = androidx.compose.ui.graphics.Color(0xFFFF6B6B), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text(s.failedTitle, color = Color(0xFFFF6B6B), fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     Text(state.message, color = TextMain, fontSize = 13.sp)
                     TextButton(onClick = { vm.clearFailure() }) {
                         Text(s.dismiss, color = KaliBlue)

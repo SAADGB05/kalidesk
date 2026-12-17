@@ -131,6 +131,14 @@
   window.addEventListener('resize', function () {
     setTimeout(function () { doFit('resize'); }, 80);
   });
+  window.addEventListener('orientationchange', function () {
+    setTimeout(function () { doFit('orientation'); }, 200);
+  });
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', function () {
+      setTimeout(function () { doFit('visualViewport'); }, 80);
+    });
+  }
   if (typeof ResizeObserver === 'function') {
     var ro = new ResizeObserver(function () {
       setTimeout(function () { doFit('observer'); }, 60);
@@ -138,20 +146,46 @@
     ro.observe(rootEl);
   }
 
-  // Give the WebView a moment to lay out before the first fit.
-  setTimeout(function () {
+  // The session must not start before the terminal has a real size: starting
+  // with rows=1 is what produced a "black" screen on the first device test.
+  var bootTries = 0;
+  function bootWhenSized() {
+    var w = rootEl.clientWidth, h = rootEl.clientHeight;
+    if (h < 40 || w < 40) {
+      bootTries++;
+      if (bootTries === 1 || bootTries % 20 === 0) {
+        L('I', 'waiting for layout: container=' + w + 'x' + h + ' try=' + bootTries);
+      }
+      if (bootTries > 120) {
+        fail('boot', new Error('container never got a usable size (last ' + w + 'x' + h + ')'));
+        return;
+      }
+      setTimeout(bootWhenSized, 50);
+      return;
+    }
     try {
       doFit('initial');
       term.focus();
+      if (term.rows < 3) {
+        // Extremely short viewport: wait for the IME/animation to settle.
+        if (bootTries < 120) {
+          bootTries++;
+          setTimeout(bootWhenSized, 50);
+          return;
+        }
+      }
       ready = true;
       var a = document.activeElement;
       L('I', 'boot done: cols=' + term.cols + ' rows=' + term.rows +
-        ' container=' + rootEl.clientWidth + 'x' + rootEl.clientHeight +
+        ' container=' + w + 'x' + h +
         ' kali=' + (typeof window.kali) + ' active=' + (a ? a.tagName : 'none'));
       if (window.kali && window.kali.ready) window.kali.ready();
       else fail('boot', new Error('window.kali bridge is missing'));
     } catch (e) {
       fail('boot', e);
     }
-  }, 100);
+  }
+
+  // Give the WebView a moment to lay out before the first fit.
+  setTimeout(bootWhenSized, 100);
 })();

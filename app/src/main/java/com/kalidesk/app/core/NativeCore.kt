@@ -17,6 +17,7 @@ object NativeCore {
     external fun nativeExtract(archive: String, dest: String, cb: ProgressCallback): Int
     external fun nativeInstallProot(nativeLibDir: String, filesDir: String): Int
     external fun nativeStartSession(rootfs: String, filesDir: String, cols: Int, rows: Int): Long
+    external fun nativeStartCommand(rootfs: String, filesDir: String, script: String): Long
     external fun nativeRead(handle: Long, buf: ByteArray): Int
     external fun nativeWrite(handle: Long, buf: ByteArray): Int
     external fun nativeResize(handle: Long, cols: Int, rows: Int): Int

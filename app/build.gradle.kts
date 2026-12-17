@@ -14,8 +14,8 @@ android {
         // targetSdk 28 is deliberate: Android 10+ only allows exec() of files
         // in the app's own data directory for apps targeting API <= 28.
         targetSdk = 28
-        versionCode = 2
-        versionName = "0.1.1"
+        versionCode = 3
+        versionName = "0.1.2"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
