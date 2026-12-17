@@ -284,9 +284,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             appendLine("echo '== KaliDesk: installing XFCE + TigerVNC + noVNC =='")
             appendLine(
                 "apt-get install -y --no-install-recommends " +
-                    "xfce4 xfce4-terminal tigervnc-standalone-server tigervnc-common " +
+                    "xfce4 xfce4-terminal tigervnc-standalone-server tigervnc-common tigervnc-tools " +
                     "dbus dbus-x11 xauth x11-utils x11-xkb-utils xkb-data " +
-                    "novnc fonts-dejavu-core xfonts-base || exit 4"
+                    "novnc fonts-dejavu-core xfonts-base librsvg2-common || exit 4"
             )
             appendLine("if ! command -v websockify >/dev/null 2>&1; then")
             appendLine("  apt-get install -y --no-install-recommends websockify || apt-get install -y --no-install-recommends python3-websockify || exit 5")
@@ -421,9 +421,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val password = prefs.getString("vnc_pw", null)
             ?: randomPassword().also { prefs.edit().putString("vnc_pw", it).apply() }
 
-        // vncpasswd reads this file, then the startup script deletes it.
+        // vncpasswd/xstartup live in the new TigerVNC layout (~/.config/tigervnc);
+        // a legacy ~/.vnc directory would make vncserver fail during migration.
         try {
-            val pwFile = File(rootfs, "root/.kalidesk-vncpass")
+            val pwFile = File(rootfs, "root/.config/tigervnc/vncpass")
             pwFile.parentFile?.mkdirs()
             pwFile.writeText(password + "\n")
             pwFile.setReadable(false, false)
@@ -437,13 +438,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
         // xstartup: XFCE inside the TigerVNC session.
         try {
-            val xs = File(rootfs, "root/.vnc/xstartup")
+            val xs = File(rootfs, "root/.config/tigervnc/xstartup")
             xs.parentFile?.mkdirs()
             xs.writeText(
                 """
                 #!/bin/sh
                 unset SESSION_MANAGER
                 unset DBUS_SESSION_BUS_ADDRESS
+                # proot cannot nest bwrap; glycin (GTK icon loader) needs this.
+                export GLYCIN_DISABLE_SANDBOX=i-know-the-risks
                 export XDG_RUNTIME_DIR=/tmp/runtime-root
                 mkdir -p "${'$'}XDG_RUNTIME_DIR"
                 chmod 700 "${'$'}XDG_RUNTIME_DIR"
@@ -465,20 +468,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
         val script = buildString {
             appendLine("export HOME=/root USER=root DISPLAY=:1 XDG_RUNTIME_DIR=/tmp/runtime-root")
-            appendLine("mkdir -p /tmp/.X11-unix /root/.vnc \"\$XDG_RUNTIME_DIR\"")
+            appendLine("export GLYCIN_DISABLE_SANDBOX=i-know-the-risks")
+            appendLine("mkdir -p /tmp/.X11-unix /root/.config/tigervnc \"\$XDG_RUNTIME_DIR\"")
             appendLine("chmod 1777 /tmp/.X11-unix")
             appendLine("chmod 700 \"\$XDG_RUNTIME_DIR\"")
-            appendLine("if [ -f /root/.kalidesk-vncpass ]; then")
-            appendLine("  vncpasswd -f < /root/.kalidesk-vncpass > /root/.vnc/passwd")
-            appendLine("  rm -f /root/.kalidesk-vncpass")
+            appendLine("if [ -f /root/.config/tigervnc/vncpass ]; then")
+            appendLine("  vncpasswd -f < /root/.config/tigervnc/vncpass > /root/.config/tigervnc/passwd")
+            appendLine("  rm -f /root/.config/tigervnc/vncpass")
             appendLine("fi")
-            appendLine("chmod 600 /root/.vnc/passwd")
+            appendLine("chmod 600 /root/.config/tigervnc/passwd")
             appendLine("rm -f /tmp/.X1-lock /tmp/.X11-unix/X1")
             appendLine("echo '== KaliDesk: starting Xvnc on 127.0.0.1:5901 =='")
             appendLine(
                 "vncserver :1 -localhost yes -geometry 1024x768 -depth 24 " +
-                    "-SecurityTypes VncAuth -rfbauth /root/.vnc/passwd " +
-                    "-xstartup /root/.vnc/xstartup || { echo 'KaliDesk: vncserver failed'; exit 3; }"
+                    "-SecurityTypes VncAuth -rfbauth /root/.config/tigervnc/passwd " +
+                    "-xstartup /root/.config/tigervnc/xstartup || { echo 'KaliDesk: vncserver failed'; exit 3; }"
             )
             appendLine("echo '== KaliDesk: starting websockify on 127.0.0.1:6080 =='")
             appendLine("if command -v websockify >/dev/null 2>&1; then")

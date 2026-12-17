@@ -52,9 +52,10 @@
    - يمكن الرجوع للشاشة الرئيسية أثناء التثبيت؛ يكمل في الخلفية ويظهر تقدّمه هناك.
 2. التشغيل:
    - كلمة مرور VNC عشوائية (14 حرفاً) تُحفظ في SharedPreferences الخاصة بالتطبيق،
-     ويُولَّد `/root/.vnc/passwd` عبر `vncpasswd -f` ثم يُحذف الملف المؤقت.
-   - `/root/.vnc/xstartup` يشغّل `dbus-launch --exit-with-session startxfce4` (أو `startxfce4`).
-   - `vncserver :1 -localhost yes -geometry 1024x768 -depth 24 -SecurityTypes VncAuth -rfbauth /root/.vnc/passwd -xstartup /root/.vnc/xstartup`
+     ويُولَّد `/root/.config/tigervnc/passwd` عبر `vncpasswd -f` ثم يُحذف الملف المؤقت.
+   (وضع TigerVNC الجديد `~/.config/tigervnc` — مجلد `~/.vnc` القديم يسبب فشل الهجرة.)
+   - `/root/.config/tigervnc/xstartup` يشغّل `dbus-launch --exit-with-session startxfce4` (أو `startxfce4`) مع `GLYCIN_DISABLE_SANDBOX=i-know-the-risks` (bwrap لا يعمل داخل proot).
+   - `vncserver :1 -localhost yes -geometry 1024x768 -depth 24 -SecurityTypes VncAuth -rfbauth /root/.config/tigervnc/passwd -xstartup /root/.config/tigervnc/xstartup`
      (X TigerVNC على 127.0.0.1:5901 فقط، VncAuth بكلمة مرور).
    - `websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901`
      (بديل: `/usr/share/novnc/utils/novnc_proxy`).
