@@ -14,10 +14,22 @@ android {
         // targetSdk 28 is deliberate: Android 10+ only allows exec() of files
         // in the app's own data directory for apps targeting API <= 28.
         targetSdk = 28
-        versionCode = 3
-        versionName = "0.1.2"
+        versionCode = 4
+        versionName = "0.1.3"
         ndk {
             abiFilters += listOf("arm64-v8a")
+        }
+    }
+
+    signingConfigs {
+        // Stable debug key committed on purpose: the APK is distributed
+        // outside Google Play as a debug-signed build, so every release must
+        // be signed with the same key to install as an update.
+        getByName("debug") {
+            storeFile = rootProject.file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
         }
     }
 
