@@ -279,6 +279,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val script = buildString {
             appendLine("export DEBIAN_FRONTEND=noninteractive")
             appendLine("export APT_LISTCHANGES_FRONTEND=none")
+            appendLine("dpkg --configure -a >/dev/null 2>&1 || true")
             appendLine("echo '== KaliDesk: apt-get update =='")
             appendLine("apt-get update")
             appendLine("echo '== KaliDesk: installing XFCE + TigerVNC + noVNC =='")
