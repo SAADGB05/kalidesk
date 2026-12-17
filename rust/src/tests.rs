@@ -20,10 +20,10 @@ fn extract_real_archive() {
     };
     let dest = std::env::var("KALIDESK_TEST_DEST").expect("KALIDESK_TEST_DEST required");
     let _ = std::fs::remove_dir_all(&dest);
-    let mut last = 0u64;
+    let last = std::cell::Cell::new(0u64);
     let progress = |done: u64, total: u64| {
-        if done - last >= 8 * 1024 * 1024 || done == total {
-            last = done;
+        if done - last.get() >= 8 * 1024 * 1024 || done == total {
+            last.set(done);
             eprintln!("progress: {done}/{total}");
         }
     };
@@ -61,8 +61,11 @@ fn proot_session_smoke() {
         }
         let bytes = unsafe { std::slice::from_raw_parts(buf.as_ptr() as *const u8, n) };
         output.extend_from_slice(bytes);
-        if !sent && output.windows(2).any(|w| w == b"# " || w == b"#\x07") {
+        // The Kali prompt contains ANSI color codes right after '#', so wait
+        // for the first '#'. Input sent early is queued by the pty anyway.
+        if !sent && output.contains(&b'#') {
             sent = true;
+            std::thread::sleep(std::time::Duration::from_millis(200));
             let cmd = b"echo RUST_PTY_OK; id -u; tty; exit\n";
             crate::session::write(handle, cmd).expect("pty write");
         }
