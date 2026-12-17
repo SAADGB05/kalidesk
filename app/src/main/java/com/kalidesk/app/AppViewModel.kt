@@ -667,7 +667,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 ""
             }
             val match = base in DESKTOP_EXES ||
-                (base.startsWith("python") && cmd.contains("websockify"))
+                (base.startsWith("python") && cmd.contains("websockify")) ||
+                (base.startsWith("perl") && cmd.contains("vncserver"))
             if (!match) return@forEach
             Diag.log("APP", "killing leftover $base pid=$pid (${exe.substringAfter("rootfs")})")
             try {
