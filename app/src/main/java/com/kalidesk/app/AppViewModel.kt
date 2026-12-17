@@ -46,40 +46,42 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (installState.value is InstallState.Failed) installState.value = InstallState.Idle
     }
 
-    fun enterTerminal(cols: Int, rows: Int): Boolean = synchronized(lock) {
-        if (session != null) return true
-        val s = TerminalSession(
-            installer.rootfsDir.absolutePath,
-            ctx.filesDir.absolutePath,
-            cols,
-            rows
-        )
-        if (!s.start()) {
-            lastError.value = s.lastError()
-            return false
-        }
-        session = s
-        lastError.value = null
-        inTerminal.value = true
-        val t = Thread {
-            val buf = ByteArray(8192)
-            while (true) {
-                val n = s.read(buf)
-                if (n <= 0) break
-                onOutput?.invoke(buf.copyOf(n))
+    fun enterTerminal(cols: Int, rows: Int): Boolean {
+        synchronized(lock) {
+            if (session != null) return true
+            val s = TerminalSession(
+                installer.rootfsDir.absolutePath,
+                ctx.filesDir.absolutePath,
+                cols,
+                rows
+            )
+            if (!s.start()) {
+                lastError.value = s.lastError()
+                return false
             }
-            s.close()
-            synchronized(lock) {
-                if (session === s) {
-                    session = null
-                    inTerminal.value = false
+            session = s
+            lastError.value = null
+            inTerminal.value = true
+            val t = Thread {
+                val buf = ByteArray(8192)
+                while (true) {
+                    val n = s.read(buf)
+                    if (n <= 0) break
+                    onOutput?.invoke(buf.copyOf(n))
+                }
+                s.close()
+                synchronized(lock) {
+                    if (session === s) {
+                        session = null
+                        inTerminal.value = false
+                    }
                 }
             }
+            t.isDaemon = true
+            t.name = "kali-pty"
+            t.start()
+            return true
         }
-        t.isDaemon = true
-        t.name = "kali-pty"
-        t.start()
-        true
     }
 
     fun write(bytes: ByteArray) {

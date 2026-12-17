@@ -3,7 +3,12 @@ package com.kalidesk.app.core
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** One PTY-backed proot shell. Thread-safe close(). */
-class TerminalSession(rootfs: String, filesDir: String, cols: Int, rows: Int) {
+class TerminalSession(
+    private val rootfs: String,
+    private val filesDir: String,
+    private val cols: Int,
+    private val rows: Int,
+) {
     @Volatile
     private var handle: Long = -1
 
