@@ -188,7 +188,7 @@ fun DesktopScreen(
                     title = s.deskTitle,
                     detail = s.deskStarting,
                     s = s,
-                    primary = s.retry,
+                    primary = s.enter,
                     onPrimary = { vm.openDesktop() },
                     onLog = onShowLog
                 )
